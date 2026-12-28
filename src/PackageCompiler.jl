@@ -1905,8 +1905,12 @@ function _collect_artifacts(pkg_root::String; platform::Base.BinaryPlatforms.Abs
     return artifacts_tomls
 end
 
-@timeit TO "bundle artifacts" function bundle_artifacts(ctx, dest_dir; include_lazy_artifacts::Bool, quiet::Bool=false)
+@timeit TO "bundle artifacts" function bundle_artifacts(ctx, dest_dir; include_lazy_artifacts::Bool, quiet::Bool=false,
+                                                     exclude_packages::Vector{String}=String[])
     pkgs = load_all_deps(ctx)
+    project_name = ctx.env.pkg === nothing ? basename(dirname(ctx.env.project_file)) : ctx.env.pkg.name
+    unknown = setdiff(exclude_packages, [pkg.name for pkg in pkgs], [project_name])
+    isempty(unknown) || throw(ArgumentError("Unknown artifact packages: $(join(unknown, ", "))"))
 
     # TODO: Allow override platform?
     platform = Base.BinaryPlatforms.HostPlatform()
@@ -1915,13 +1919,15 @@ end
 
     source_paths_names = Tuple{String, String}[]
     for pkg in pkgs
+        pkg.name in exclude_packages && continue
         pkg_source_path = source_path(ctx, pkg)
         pkg_source_path === nothing && continue
         push!(source_paths_names, (pkg_source_path, pkg.name))
     end
     # Also want artifacts for the project itself
-    project_name = ctx.env.pkg === nothing ? basename(dirname(ctx.env.project_file)) : ctx.env.pkg.name
-    push!(source_paths_names, (dirname(ctx.env.project_file), project_name))
+    if !(project_name in exclude_packages)
+        push!(source_paths_names, (dirname(ctx.env.project_file), project_name))
+    end
 
     bundled_artifacts = Pair{String, Vector{Pair{String, String}}}[]
 

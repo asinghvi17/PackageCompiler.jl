@@ -551,6 +551,29 @@ end
         @test only(pkgids).name == "Example"
     end
 
+    @testset "bundle_artifacts exclude_packages" begin
+        mktempdir() do root
+            hash = Pkg.Artifacts.create_artifact(dir -> write(joinpath(dir, "payload"), "x"))
+            pkg = joinpath(root, "Excluded_jll")
+            mkpath(joinpath(pkg, "src"))
+            write(joinpath(pkg, "Project.toml"), "name = \"Excluded_jll\"\nuuid = \"1f942100-c44b-43e7-b37d-d00356c3fe9c\"\n")
+            write(joinpath(pkg, "src", "Excluded_jll.jl"), "module Excluded_jll end\n")
+            # Download info makes the artifact selectable; the tree already exists locally.
+            Pkg.Artifacts.bind_artifact!(joinpath(pkg, "Artifacts.toml"), "payload", hash;
+                                         download_info=[("file:///unused", repeat("0", 64))])
+            project = joinpath(root, "project")
+            mkpath(project)
+            write(joinpath(project, "Project.toml"), "[deps]\n")
+            Pkg.activate(() -> Pkg.develop(path=pkg; io=devnull), project)
+            ctx = PackageCompiler.create_pkg_context(project)
+            bundle(; kwargs...) = PackageCompiler.bundle_artifacts(ctx, mktempdir(root);
+                include_lazy_artifacts=false, quiet=true, kwargs...)
+            @test only(bundle().groups).package == "Excluded_jll"
+            @test isempty(bundle(exclude_packages=["Excluded_jll"]).groups)
+            @test_throws ArgumentError bundle(exclude_packages=["Unknown_jll"])
+        end
+    end
+
     @test applicable(create_sysimage, "Example")
 
     header_files = String[]
