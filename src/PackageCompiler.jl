@@ -1220,6 +1220,12 @@ compiler (can also include extra arguments to the compiler, like `-g`).
 - `include_lazy_artifacts::Bool`: if lazy artifacts should be included in the bundled artifacts,
   defaults to `false`.
 
+- `exclude_packages::Vector{String}`: Package names whose artifacts should be omitted,
+  defaulting to `String[]`. The project itself can also be named. Unknown names throw
+  an `ArgumentError`. Dependencies are not excluded recursively, and artifacts selected
+  by an included package are still bundled. This does not prevent downloads during
+  instantiation. The caller must ensure omitted artifacts are not needed at runtime.
+
 - `include_transitive_dependencies::Bool`: If `true`, explicitly put all
   transitive dependencies into the sysimage. This only makes a difference if some
   packages do not load all their dependencies when themselves are loaded. Defaults to `true`.
@@ -1259,6 +1265,7 @@ function _create_app(package_dir::String,
                     c_driver_program::String=String(DEFAULT_EMBEDDING_WRAPPER),
                     cpu_target::String=default_app_cpu_target(),
                     include_lazy_artifacts::Bool=false,
+                    exclude_packages::Vector{String}=String[],
                     sysimage_build_args::Cmd=``,
                     compress_sysimage::Bool=false,
                     include_transitive_dependencies::Bool=true,
@@ -1286,7 +1293,7 @@ function _create_app(package_dir::String,
         stdlibs = unique(vcat(stdlibs, map(pkg -> pkg.name, stdlibs_in_default_sysimage())))
     end
     library_info = bundle_julia_libraries(app_dir, stdlibs; quiet)
-    artifact_info = bundle_artifacts(ctx, app_dir; include_lazy_artifacts, quiet)
+    artifact_info = bundle_artifacts(ctx, app_dir; include_lazy_artifacts, quiet, exclude_packages)
     bundle_julia_libexec(ctx, app_dir)
     bundle_julia_executable(app_dir)
     bundle_project(ctx, app_dir)
@@ -1440,6 +1447,12 @@ compiler (can also include extra arguments to the compiler, like `-g`).
 - `include_lazy_artifacts::Bool`: if lazy artifacts should be included in the bundled artifacts,
   defaults to `false`.
 
+- `exclude_packages::Vector{String}`: Package names whose artifacts should be omitted,
+  defaulting to `String[]`. The project itself can also be named. Unknown names throw
+  an `ArgumentError`. Dependencies are not excluded recursively, and artifacts selected
+  by an included package are still bundled. This does not prevent downloads during
+  instantiation. The caller must ensure omitted artifacts are not needed at runtime.
+
 - `include_transitive_dependencies::Bool`: If `true`, explicitly put all
   transitive dependencies into the sysimage. This only makes a difference if some
   packages do not load all their dependencies when themselves are loaded. Defaults to `true`.
@@ -1483,6 +1496,7 @@ function _create_library(package_or_project::String,
                         compat_level::String="major",
                         cpu_target::String=default_app_cpu_target(),
                         include_lazy_artifacts::Bool=false,
+                        exclude_packages::Vector{String}=String[],
                         sysimage_build_args::Cmd=``,
                         compress_sysimage::Bool=false,
                         include_transitive_dependencies::Bool=true,
@@ -1526,7 +1540,7 @@ function _create_library(package_or_project::String,
         stdlibs = unique(vcat(stdlibs, map(pkg -> pkg.name, stdlibs_in_default_sysimage())))
     end
     library_info = bundle_julia_libraries(dest_dir, stdlibs; quiet)
-    artifact_info = bundle_artifacts(ctx, dest_dir; include_lazy_artifacts, quiet)
+    artifact_info = bundle_artifacts(ctx, dest_dir; include_lazy_artifacts, quiet, exclude_packages)
     bundle_julia_libexec(ctx, dest_dir)
     bundle_headers(dest_dir, header_files)
     bundle_project(ctx, dest_dir)
@@ -1905,6 +1919,15 @@ function _collect_artifacts(pkg_root::String; platform::Base.BinaryPlatforms.Abs
     return artifacts_tomls
 end
 
+"""
+    bundle_artifacts(ctx, dest_dir; include_lazy_artifacts, quiet=false, exclude_packages=String[])
+
+Bundle artifacts selected by the project and its dependencies, skipping the named
+packages before artifact selection. Names must occur in the project or its dependency
+list; unknown names throw `ArgumentError`. Excluding a package does not exclude its
+dependencies or artifacts also selected by included packages. For unnamed projects,
+the project name is the basename of its containing directory.
+"""
 @timeit TO "bundle artifacts" function bundle_artifacts(ctx, dest_dir; include_lazy_artifacts::Bool, quiet::Bool=false,
                                                      exclude_packages::Vector{String}=String[])
     pkgs = load_all_deps(ctx)

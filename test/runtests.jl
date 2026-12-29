@@ -323,6 +323,7 @@ end
             cp(app_source_dir, tmp_app_source_dir)
             try
             create_app(tmp_app_source_dir, app_compiled_dir; incremental=incremental, force=true, filter_stdlibs=filter, include_lazy_artifacts=true,
+                       exclude_packages=["Example"],
                        precompile_execution_file=joinpath(app_source_dir, "precompile_app.jl"),
                        executables=["MyApp" => "julia_main",
                                     "SecondApp" => "second_main",
@@ -440,6 +441,7 @@ end
             tmp_lib_src_dir = joinpath(tmp, "MyLib")
             cp(lib_source_dir, tmp_lib_src_dir)
             create_library(tmp_lib_src_dir, lib_target_dir; incremental=incremental, force=true, filter_stdlibs=filter,
+                           exclude_packages=["MyLib"],
                            precompile_execution_file=joinpath(lib_source_dir, "build", "generate_precompile.jl"),
                            precompile_statements_file=joinpath(lib_source_dir, "build", "additional_precompile.jl"),
                            lib_name=lib_name, version=v"1.0.0", compat_level="patch",
@@ -566,11 +568,28 @@ end
             write(joinpath(project, "Project.toml"), "[deps]\n")
             Pkg.activate(() -> Pkg.develop(path=pkg; io=devnull), project)
             ctx = PackageCompiler.create_pkg_context(project)
-            bundle(; kwargs...) = PackageCompiler.bundle_artifacts(ctx, mktempdir(root);
-                include_lazy_artifacts=false, quiet=true, kwargs...)
+            bundle(; include_lazy_artifacts=false, kwargs...) = PackageCompiler.bundle_artifacts(ctx, mktempdir(root);
+                include_lazy_artifacts, quiet=true, kwargs...)
             @test only(bundle().groups).package == "Excluded_jll"
             @test isempty(bundle(exclude_packages=["Excluded_jll"]).groups)
             @test_throws ArgumentError bundle(exclude_packages=["Unknown_jll"])
+            @test isempty(bundle(exclude_packages=["Excluded_jll", "Excluded_jll"]).groups)
+
+            # The same hash selected by the project must survive package exclusion.
+            Pkg.Artifacts.bind_artifact!(joinpath(project, "Artifacts.toml"), "shared", hash;
+                                         download_info=[("file:///unused", repeat("0", 64))])
+            retained = only(bundle(exclude_packages=["Excluded_jll"]).groups)
+            @test retained.package == "project"
+            @test read(joinpath(only(retained.artifacts).path, "payload"), String) == "x"
+            @test only(bundle(exclude_packages=["project"]).groups).package == "Excluded_jll"
+            @test isempty(bundle(exclude_packages=["project", "Excluded_jll"]).groups)
+
+            lazy_hash = Pkg.Artifacts.create_artifact(dir -> write(joinpath(dir, "lazy"), "lazy"))
+            Pkg.Artifacts.bind_artifact!(joinpath(pkg, "Artifacts.toml"), "lazy", lazy_hash;
+                                         lazy=true, download_info=[("file:///unused", repeat("0", 64))])
+            @test length(only(filter(g -> g.package == "Excluded_jll", bundle().groups)).artifacts) == 1
+            @test length(only(filter(g -> g.package == "Excluded_jll", bundle(include_lazy_artifacts=true).groups)).artifacts) == 2
+            @test only(bundle(include_lazy_artifacts=true, exclude_packages=["Excluded_jll"]).groups).package == "project"
         end
     end
 
